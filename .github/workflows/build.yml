@@ -22,7 +22,48 @@ jobs:
           distribution: temurin
           java-version: 17
       - run: npm install
-      - run: npx cap add android
+      - run: npx cap add android || true
+      - name: Set App Icon and Launcher
+        run: |
+          if [ -f icon.png ]; then
+            echo "Icon found. Replacing Android mipmap launcher icons..."
+            sudo apt-get update && sudo apt-get install -y imagemagick
+            RES_DIR="android/app/src/main/res"
+            mkdir -p "$RES_DIR/mipmap-mdpi" "$RES_DIR/mipmap-hdpi" "$RES_DIR/mipmap-xhdpi" "$RES_DIR/mipmap-xxhdpi" "$RES_DIR/mipmap-xxxhdpi"
+            convert icon.png -resize 48x48 "$RES_DIR/mipmap-mdpi/ic_launcher.png"
+            convert icon.png -resize 48x48 "$RES_DIR/mipmap-mdpi/ic_launcher_round.png"
+            convert icon.png -resize 72x72 "$RES_DIR/mipmap-hdpi/ic_launcher.png"
+            convert icon.png -resize 72x72 "$RES_DIR/mipmap-hdpi/ic_launcher_round.png"
+            convert icon.png -resize 96x96 "$RES_DIR/mipmap-xhdpi/ic_launcher.png"
+            convert icon.png -resize 96x96 "$RES_DIR/mipmap-xhdpi/ic_launcher_round.png"
+            convert icon.png -resize 144x144 "$RES_DIR/mipmap-xxhdpi/ic_launcher.png"
+            convert icon.png -resize 144x144 "$RES_DIR/mipmap-xxhdpi/ic_launcher_round.png"
+            convert icon.png -resize 192x192 "$RES_DIR/mipmap-xxxhdpi/ic_launcher.png"
+            convert icon.png -resize 192x192 "$RES_DIR/mipmap-xxxhdpi/ic_launcher_round.png"
+            echo "Icon generated successfully!"
+          else
+            echo "Warning: icon.png not found in root directory!"
+          fi
+      - name: Add Android permissions
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("android/app/src/main/AndroidManifest.xml")
+          txt = p.read_text(encoding="utf-8")
+          perms = [
+              'android.permission.INTERNET',
+              'android.permission.ACCESS_FINE_LOCATION',
+              'android.permission.ACCESS_COARSE_LOCATION',
+              'android.permission.CAMERA',
+              'android.permission.READ_EXTERNAL_STORAGE',
+              'android.permission.READ_MEDIA_IMAGES',
+          ]
+          lines = "\n".join(f'    <uses-permission android:name="{x}" />' for x in perms if x not in txt)
+          if lines:
+              txt = txt.replace("<application", lines + "\n    <application", 1)
+              p.write_text(txt, encoding="utf-8")
+          PY
+      - run: npx cap sync android
       - run: cd android && ./gradlew assembleDebug
       - uses: actions/upload-artifact@v4
         with:
