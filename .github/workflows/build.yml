@@ -26,7 +26,6 @@ jobs:
       - name: Set App Icon and Launcher
         run: |
           if [ -f icon.png ]; then
-            echo "Icon found. Replacing Android mipmap launcher icons..."
             sudo apt-get update && sudo apt-get install -y imagemagick
             RES_DIR="android/app/src/main/res"
             mkdir -p "$RES_DIR/mipmap-mdpi" "$RES_DIR/mipmap-hdpi" "$RES_DIR/mipmap-xhdpi" "$RES_DIR/mipmap-xxhdpi" "$RES_DIR/mipmap-xxxhdpi"
@@ -40,9 +39,6 @@ jobs:
             convert icon.png -resize 144x144 "$RES_DIR/mipmap-xxhdpi/ic_launcher_round.png"
             convert icon.png -resize 192x192 "$RES_DIR/mipmap-xxxhdpi/ic_launcher.png"
             convert icon.png -resize 192x192 "$RES_DIR/mipmap-xxxhdpi/ic_launcher_round.png"
-            echo "Icon generated successfully!"
-          else
-            echo "Warning: icon.png not found in root directory!"
           fi
       - name: Add Android permissions
         run: |
