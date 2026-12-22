@@ -13,12 +13,21 @@
     .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
     .offer { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px; margin-top: 10px; }
     .badge { color: var(--accent); font-weight: 700; }
+    .topbar { display:flex; justify-content:space-between; align-items:center; gap:8px; background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:10px 12px; margin-bottom:10px; }
   </style>
 </head>
 <body>
   <div class="wrap">
     <div class="brand" style="text-align:right;font-size:24px">وصل<span>ني</span> — الراكب</div>
     <div id="who" class="subtitle" style="text-align:right;margin-bottom:10px"></div>
+
+    <div class="topbar">
+      <div>الرصيد: <strong id="walletValue" style="color:var(--accent)">0</strong> ج.م</div>
+      <div style="display:flex;gap:6px">
+        <button class="btn btn-secondary" style="width:auto;margin:0;padding:6px 10px" onclick="handleTopUp()">شحن رصيد</button>
+        <button class="btn btn-secondary" style="width:auto;margin:0;padding:6px 10px" onclick="openSupportWhatsApp('مشكلة لدى الراكب في وصلني')">الدعم</button>
+      </div>
+    </div>
 
     <div id="map"></div>
     <div class="status" id="pickHint">اضغط على الخريطة لتحديد <strong>البداية</strong> ثم اضغط مرة تانية لتحديد <strong>الوجهة</strong>.</div>
@@ -56,8 +65,79 @@
     const map = L.map('map').setView([startLat, startLng], 14);
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
 
-    let pickupMarker = null, dropMarker = null, clickStage = 0;
+    let pickupMarker = null, dropMarker = null, routeLayer = null, clickStage = 0;
     let pickupCoords = null, dropCoords = null;
+    let lastDistanceText = '';
+
+    function refreshWalletUI() {
+      const el = document.getElementById('walletValue');
+      if (el) el.textContent = getWalletBalance();
+    }
+
+    function handleTopUp() {
+      const val = Number(prompt('أدخل مبلغ الشحن (مثال: 100):', '100'));
+      if (!val || val <= 0) return;
+      const nextBal = topUpWallet(val);
+      refreshWalletUI();
+      alert(`تم شحن رصيدك. الرصيد الحالي: ${nextBal} ج.م`);
+    }
+
+    function haversineMeters(a, b) {
+      const R = 6371000;
+      const toRad = (d) => (d * Math.PI) / 180;
+      const dLat = toRad(b.lat - a.lat);
+      const dLng = toRad(b.lng - a.lng);
+      const x = Math.sin(dLat / 2) ** 2 +
+        Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLng / 2) ** 2;
+      return 2 * R * Math.atan2(Math.sqrt(x), Math.sqrt(1 - x));
+    }
+
+    function formatDistance(meters) {
+      return meters >= 1000 ? `${(meters / 1000).toFixed(2)} كم` : `${Math.round(meters)} متر`;
+    }
+
+    async function drawRouteAndDistance(p1, p2) {
+      if (!p1 || !p2) return;
+      if (routeLayer) map.removeLayer(routeLayer);
+      try {
+        const url = `https://router.project-osrm.org/route/v1/driving/${p1.lng},${p1.lat};${p2.lng},${p2.lat}?overview=full&geometries=geojson`;
+        const res = await fetch(url);
+        const data = await res.json();
+        const route = data?.routes?.[0];
+        if (route?.geometry?.coordinates?.length) {
+          const latLngs = route.geometry.coordinates.map(([lng, lat]) => [lat, lng]);
+          routeLayer = L.polyline(latLngs, { weight: 5 }).addTo(map);
+          map.fitBounds(routeLayer.getBounds(), { padding: [20, 20] });
+          lastDistanceText = formatDistance(route.distance);
+          pickHint.innerHTML = `المسافة بين البداية والوجهة: <strong>${lastDistanceText}</strong>`;
+          return;
+        }
+      } catch (_) {}
+
+      const meters = haversineMeters(p1, p2);
+      routeLayer = L.polyline([[p1.lat, p1.lng], [p2.lat, p2.lng]], { dashArray: '6,6', weight: 4 }).addTo(map);
+      map.fitBounds(routeLayer.getBounds(), { padding: [20, 20] });
+      lastDistanceText = formatDistance(meters);
+      pickHint.innerHTML = `المسافة التقديرية: <strong>${lastDistanceText}</strong>`;
+    }
+
+    if (s.lat && s.lng) {
+      pickupCoords = { lat: s.lat, lng: s.lng };
+      pickupMarker = L.marker([s.lat, s.lng]).addTo(map).bindPopup('موقعي الحالي').openPopup();
+      pickupText.value = `${s.lat.toFixed(4)}, ${s.lng.toFixed(4)}`;
+      clickStage = 1;
+      pickHint.innerHTML = 'تم تحديد موقعك كبداية — اضغط على الخريطة لتحديد <strong>الوجهة</strong>.';
+    } else {
+      requestDeviceLocation((coords) => {
+        map.setView([coords.lat, coords.lng], 15);
+        pickupCoords = { lat: coords.lat, lng: coords.lng };
+        if (pickupMarker) map.removeLayer(pickupMarker);
+        pickupMarker = L.marker([coords.lat, coords.lng]).addTo(map).bindPopup('موقعي الحالي').openPopup();
+        pickupText.value = `${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)}`;
+        clickStage = 1;
+        pickHint.innerHTML = 'تم تحديد موقعك تلقائياً — اضغط لتحديد <strong>الوجهة</strong>.';
+      });
+    }
 
     map.on('click', (e) => {
       if (clickStage === 0) {
@@ -73,18 +153,25 @@
         dropCoords = e.latlng;
         dropText.value = `${e.latlng.lat.toFixed(4)}, ${e.latlng.lng.toFixed(4)}`;
         clickStage = 0;
-        pickHint.innerHTML = 'تم تحديد البداية والوجهة. اختر السعر واضغط نشر.';
+        drawRouteAndDistance(pickupCoords, dropCoords);
       }
     });
 
     function publishRide() {
+      const price = Number(offerPrice.value) || 100;
+      const requiredFee = Math.round(price * PLATFORM_FEE_RATE);
+      if (getWalletBalance() < requiredFee) {
+        return alert('رصيدك لا يكفي — اشحن للدفع أولاً.');
+      }
+
       const ride = {
         id: 'ride_' + Date.now(),
         passenger: s.name || 'راكب',
         pickup: pickupText.value.trim() || 'موقعي الحالي',
         dropoff: dropText.value.trim() || 'وجهة غير محددة',
+        distanceText: lastDistanceText || 'غير محددة',
         vehicle: vehicleType.value,
-        price: Number(offerPrice.value) || 100,
+        price,
         status: 'open',
         offers: []
       };
@@ -124,6 +211,14 @@
       const r = rides.find(x => x.id === rideId);
       if (!r) return;
 
+      const fee = Math.round((Number(r.price) || 0) * PLATFORM_FEE_RATE);
+      const bal = getWalletBalance();
+      if (bal < fee) {
+        return alert('رصيدك لا يكفي — اشحن للدفع أولاً.');
+      }
+
+      setWalletBalance(bal - fee);
+      refreshWalletUI();
       r.status = 'paid_pending_payment';
       r.paymentRef = payRef.trim();
       r.paidAt = Date.now();
@@ -144,7 +239,7 @@
         return (box.innerHTML = `
           <div class="offer">
             <div><span class="badge">تم القبول:</span> ${r.acceptedDriver.driverName} (${r.acceptedDriver.vehicle}) — ${r.price} ج.م</div>
-            <div style="color:var(--muted);font-size:13px;margin-top:4px">الرحلة جارية.. بعد الوصول اضغط تأكيد الدفع.</div>
+            <div style="color:var(--muted);font-size:13px;margin-top:4px">المسافة: ${r.distanceText || '-'} — بعد الوصول اضغط تأكيد الدفع.</div>
             <button class="btn btn-primary" style="margin-top:8px;margin-bottom:0" onclick="confirmArrivalAndPay('${r.id}')">تم الوصول والدفع</button>
           </div>
         `);
@@ -164,7 +259,8 @@
       `).join('');
     }
 
-    window.addEventListener('storage', renderOffers);
+    window.addEventListener('storage', () => { refreshWalletUI(); renderOffers(); });
+    refreshWalletUI();
     renderOffers();
   </script>
 </body>

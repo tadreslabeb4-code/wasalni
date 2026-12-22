@@ -10,12 +10,21 @@
     .wrap { max-width: 560px; margin: 0 auto; background: var(--card); border: 1px solid var(--border); border-radius: 22px; padding: 18px; }
     .card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 14px; margin-top: 12px; }
     .pill { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 12px; background: rgba(16,185,129,.15); color: var(--accent); }
+    .topbar { display:flex; justify-content:space-between; align-items:center; gap:8px; background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:10px 12px; margin-bottom:10px; }
   </style>
 </head>
 <body>
   <div class="wrap">
     <div class="brand" style="text-align:right;font-size:24px">وصل<span>ني</span> — السائق</div>
     <div id="driverMeta" class="subtitle" style="text-align:right;margin-bottom:10px"></div>
+
+    <div class="topbar">
+      <div>الرصيد: <strong id="walletValue" style="color:var(--accent)">0</strong> ج.م</div>
+      <div style="display:flex;gap:6px">
+        <button class="btn btn-secondary" style="width:auto;margin:0;padding:6px 10px" onclick="handleTopUp()">شحن رصيد</button>
+        <button class="btn btn-secondary" style="width:auto;margin:0;padding:6px 10px" onclick="openSupportWhatsApp('مشكلة لدى السائق في وصلني')">الدعم</button>
+      </div>
+    </div>
 
     <div class="card">
       <h4 style="margin:0 0 10px">بيانات المركبة والتحقق (البطاقة + السيلفي)</h4>
@@ -40,8 +49,20 @@
 
   <script src="js/auth-geo.js"></script>
   <script>
-    const PLATFORM_FEE_RATE = 0.30; // حصة داخلية للبرنامج غير معروضة للراكب
     const s = getSession();
+
+    function refreshWalletUI() {
+      const el = document.getElementById('walletValue');
+      if (el) el.textContent = getWalletBalance();
+    }
+
+    function handleTopUp() {
+      const val = Number(prompt('أدخل مبلغ الشحن (مثال: 100):', '100'));
+      if (!val || val <= 0) return;
+      const nextBal = topUpWallet(val);
+      refreshWalletUI();
+      alert(`تم شحن رصيدك. الرصيد الحالي: ${nextBal} ج.م`);
+    }
 
     function settleRideAmounts(ride) {
       const gross = Number(ride.price) || 0;
@@ -63,7 +84,7 @@
         verifyStatus.style.display = 'block';
         return;
       }
-      saveSession({ vehicle, verificationStatus: 'pending_review' });
+      saveProfile({ vehicle, verificationStatus: 'pending_review' });
       renderMeta();
       verifyStatus.textContent = 'تم حفظ بيانات التحقق (قيد المراجعة) ويمكنك تقديم عروض تجريبية.';
       verifyStatus.className = 'status';
@@ -94,16 +115,25 @@
         return alert('لا يمكن طلب التحويل قبل أن يضغط الراكب على "تم الوصول والدفع".');
       }
 
+      const gross = Number(price) || r.price;
+      const fee = Math.round(gross * PLATFORM_FEE_RATE);
+      const bal = getWalletBalance();
+      if (bal < fee) {
+        return alert('رصيدك لا يكفي — اشحن للدفع أولاً.');
+      }
+
       const wallet = prompt('أدخل رقم محفظتك لاستلام صافي الرحلة:');
       if (!wallet) return;
 
-      r.price = Number(price) || r.price;
+      setWalletBalance(bal - fee);
+      refreshWalletUI();
+      r.price = gross;
       settleRideAmounts(r);
       r.status = 'completed';
       r.payoutWallet = wallet.trim();
       localStorage.setItem('wasalni_rides', JSON.stringify(rides));
       renderRides();
-      alert(`تم تسجيل طلب التحويل. المستحق على محفظة ${wallet.trim()}: ${r.driverNet} ج.م`);
+      alert(`تم خصم 10% (${fee} ج.م) من الرصيد. المستحق على محفظة ${wallet.trim()}: ${r.driverNet} ج.م`);
     }
 
     function renderMeta() {
@@ -125,7 +155,7 @@
         return `
           <div class="card">
             <div><strong>${r.passenger}</strong> — ${r.vehicle} | الإجمالي: <strong>${r.price} ج.م</strong></div>
-            <div style="color:var(--muted);font-size:13px;margin:4px 0">من: ${r.pickup} ← إلى: ${r.dropoff} | صافي السائق: ${net} ج.م</div>
+            <div style="color:var(--muted);font-size:13px;margin:4px 0">من: ${r.pickup} ← إلى: ${r.dropoff} | المسافة: ${r.distanceText || '-'} | صافي السائق: ${net} ج.م</div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
               <button class="btn btn-primary" style="width:auto;margin:0" onclick="sendOffer('${r.id}', ${r.price})">تقديم عرض</button>
               ${actionHtml}
@@ -135,7 +165,8 @@
       }).join('');
     }
 
-    window.addEventListener('storage', renderRides);
+    window.addEventListener('storage', () => { refreshWalletUI(); renderRides(); });
+    refreshWalletUI();
     renderMeta();
     renderRides();
   </script>

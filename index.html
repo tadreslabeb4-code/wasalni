@@ -9,57 +9,55 @@
 <body>
   <div class="phone-frame">
     <div class="brand">وصل<span>ني</span></div>
-    <div class="subtitle">مشوارك أسهل.. بالسعر اللي يناسبك</div>
+    <div class="subtitle">توصيل سريع.. بالسعر اللي يناسبك</div>
 
     <div id="msg" class="status" style="display:none"></div>
 
-    <!-- الخطوة 1: تسجيل الدخول -->
     <div id="stepLogin" class="step active">
+      <label>الاسم</label>
+      <input id="nameInput" type="text" placeholder="اكتب اسمك" />
       <label>رقم الهاتف (مصر +20)</label>
-      <input id="phoneInput" type="tel" placeholder="010xxxxxxxx" />
-      <button class="btn btn-primary" onclick="sendOtp()">إرسال رمز التحقق</button>
-      <div class="divider">أو</div>
-      <button class="btn btn-google" onclick="googleLogin()">المتابعة بحساب Google</button>
+      <input id="phoneInput" type="tel" placeholder="01xxxxxxxxx" />
+      <button class="btn btn-primary" onclick="sendOtp()">متابعة</button>
+      <button class="btn btn-secondary" onclick="openSupportWhatsApp('طلب مساعدة في تسجيل الدخول')">الدعم</button>
     </div>
 
-    <!-- الخطوة 2: رمز التحقق OTP -->
     <div id="stepOtp" class="step">
       <label>أدخل رمز التحقق (تجريبياً: 1234)</label>
-      <input id="otpInput" type="number" placeholder="••••" />
-      <button class="btn btn-primary" onclick="verifyOtp()">تأكيد الدخول</button>
+      <input id="otpInput" type="number" placeholder="1234" />
+      <button class="btn btn-primary" onclick="verifyOtp()">تأكيد الرمز</button>
       <button class="btn btn-secondary" onclick="showStep('stepLogin')">رجوع</button>
     </div>
 
-    <!-- الخطوة 3: تحديد الموقع -->
     <div id="stepLocation" class="step">
-      <div class="status">عشان نوصّلك بأقرب سائق أو رحلة، اسمح بتحديد موقعك.</div>
-      <button class="btn btn-primary" onclick="askLocation()">تحديد موقعي الآن</button>
-      <button class="btn btn-secondary" onclick="skipLocation()">تخطي مؤقتاً</button>
+      <div class="status">لتحديد موقعك تلقائياً على الخريطة، اسمح بإذن الموقع الآن.</div>
+      <button class="btn btn-primary" onclick="askLoc()">تفعيل إذن الموقع</button>
+      <button class="btn btn-secondary" onclick="showStep('stepRole')">تخطي مؤقتاً</button>
     </div>
 
-    <!-- الخطوة 4: اختيار الدور -->
     <div id="stepRole" class="step">
-      <label>الاسم الأول</label>
-      <input id="userName" placeholder="اكتب اسمك" />
-      <div class="role-card" onclick="pickRole('passenger')">
-        <h4>أنا راكب</h4>
-        <p>حدد مكان البداية والوجهة واقترح السعر</p>
-      </div>
-      <div class="role-card" onclick="pickRole('driver')">
-        <h4>أنا سائق</h4>
-        <p>اختار مركبتك (عربية، توك توك، موتوسيكل، توك توك مقفل) وابدأ الشغل</p>
-      </div>
+      <div class="status" id="savedBanner"></div>
+      <button class="btn btn-primary" onclick="chooseRole('passenger')">أنا راكب</button>
+      <button class="btn btn-secondary" onclick="chooseRole('driver')">أنا سائق</button>
+      <button class="btn btn-secondary" onclick="resetAccount()">مسح بيانات الحساب المحفوظة</button>
     </div>
   </div>
 
+  <script src="js/auth-geo.js"></script>
   <script>
-    const session = JSON.parse(localStorage.getItem('wasalni_session') || '{}');
+    const existing = getProfile();
+    if (existing.name) nameInput.value = existing.name;
+    if (existing.phone) phoneInput.value = existing.phone;
+
+    // لو المستخدم مسجل من قبل وله دور محفوظ، يدخل مباشرة بدون إعادة تسجيل
+    if (existing.loggedIn && existing.role) {
+      window.location.href = existing.role === 'driver' ? 'driver.html' : 'passenger.html';
+    }
 
     function showMsg(text, isErr = false) {
-      const m = document.getElementById('msg');
-      m.textContent = text;
-      m.className = 'status' + (isErr ? ' err' : '');
-      m.style.display = 'block';
+      msg.textContent = text;
+      msg.className = isErr ? 'status err' : 'status';
+      msg.style.display = 'block';
     }
 
     function showStep(id) {
@@ -68,53 +66,47 @@
     }
 
     function sendOtp() {
-      const phone = document.getElementById('phoneInput').value.trim();
-      if (phone.length < 10) return showMsg('اكتب رقم هاتف صحيح', true);
-      session.phone = phone;
-      showMsg('تم إرسال رمز التحقق (استخدم 1234 للتجربة)');
+      const name = nameInput.value.trim();
+      const phone = phoneInput.value.trim();
+      if (!name || phone.length < 10) return showMsg('اكتب الاسم ورقم الهاتف بشكل صحيح.', true);
+      saveProfile({ name, phone });
       showStep('stepOtp');
+      showMsg('تم إرسال رمز التحقق التجريبي: 1234');
     }
 
     function verifyOtp() {
-      const code = document.getElementById('otpInput').value.trim();
-      if (code !== '1234') return showMsg('الرمز غير صحيح', true);
-      showMsg('تم التحقق بنجاح!');
+      if (otpInput.value.trim() !== '1234') return showMsg('الرمز غير صحيح، استخدم 1234.', true);
+      saveProfile({ loggedIn: true });
       showStep('stepLocation');
+      // طلب إذن الموقع تلقائياً فور تأكيد التسجيل
+      askLoc(true);
     }
 
-    function googleLogin() {
-      session.authType = 'google';
-      showMsg('تم تسجيل الدخول بحساب Google (محاكاة مؤقتة لحين ربط Firebase)');
-      showStep('stepLocation');
-    }
-
-    function askLocation() {
-      if (!navigator.geolocation) return skipLocation();
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          session.lat = pos.coords.latitude;
-          session.lng = pos.coords.longitude;
-          showMsg('تم تحديد موقعك بنجاح');
+    function askLoc(silent = false) {
+      requestDeviceLocation(
+        () => {
+          savedBanner.textContent = 'تم حفظ بياناتك وتحديد موقعك تلقائياً.';
           showStep('stepRole');
         },
-        () => {
-          showMsg('تعذّر تحديد الموقع، يمكنك المتابعة والتحديد يدوياً', true);
+        (err) => {
+          if (!silent) showMsg('لم يتم منح إذن الموقع: ' + err, true);
+          savedBanner.textContent = 'تم حفظ بياناتك (يمكنك تفعيل الموقع من الإعدادات).';
           showStep('stepRole');
         }
       );
     }
 
-    function skipLocation() {
-      showStep('stepRole');
+    function chooseRole(role) {
+      saveProfile({ role, loggedIn: true });
+      window.location.href = role === 'driver' ? 'driver.html' : 'passenger.html';
     }
 
-    function pickRole(role) {
-      const name = document.getElementById('userName').value.trim();
-      if (!name) return showMsg('من فضلك اكتب اسمك الأول', true);
-      session.name = name;
-      session.role = role;
-      localStorage.setItem('wasalni_session', JSON.stringify(session));
-      location.href = role === 'passenger' ? 'passenger.html' : 'driver.html';
+    function resetAccount() {
+      clearSavedProfile();
+      nameInput.value = '';
+      phoneInput.value = '';
+      showMsg('تم مسح بيانات الحساب من الجهاز.');
+      showStep('stepLogin');
     }
   </script>
 </body>
