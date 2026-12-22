@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>وصلني - تسجيل الدخول</title>
+  <link rel="stylesheet" href="css/theme.css" />
+</head>
+<body>
+  <div class="phone-frame">
+    <div class="brand">وصل<span>ني</span></div>
+    <div class="subtitle">مشوارك أسهل.. بالسعر اللي يناسبك</div>
+
+    <div id="msg" class="status" style="display:none"></div>
+
+    <!-- الخطوة 1: تسجيل الدخول -->
+    <div id="stepLogin" class="step active">
+      <label>رقم الهاتف (مصر +20)</label>
+      <input id="phoneInput" type="tel" placeholder="010xxxxxxxx" />
+      <button class="btn btn-primary" onclick="sendOtp()">إرسال رمز التحقق</button>
+      <div class="divider">أو</div>
+      <button class="btn btn-google" onclick="googleLogin()">المتابعة بحساب Google</button>
+    </div>
+
+    <!-- الخطوة 2: رمز التحقق OTP -->
+    <div id="stepOtp" class="step">
+      <label>أدخل رمز التحقق (تجريبياً: 1234)</label>
+      <input id="otpInput" type="number" placeholder="••••" />
+      <button class="btn btn-primary" onclick="verifyOtp()">تأكيد الدخول</button>
+      <button class="btn btn-secondary" onclick="showStep('stepLogin')">رجوع</button>
+    </div>
+
+    <!-- الخطوة 3: تحديد الموقع -->
+    <div id="stepLocation" class="step">
+      <div class="status">عشان نوصّلك بأقرب سائق أو رحلة، اسمح بتحديد موقعك.</div>
+      <button class="btn btn-primary" onclick="askLocation()">تحديد موقعي الآن</button>
+      <button class="btn btn-secondary" onclick="skipLocation()">تخطي مؤقتاً</button>
+    </div>
+
+    <!-- الخطوة 4: اختيار الدور -->
+    <div id="stepRole" class="step">
+      <label>الاسم الأول</label>
+      <input id="userName" placeholder="اكتب اسمك" />
+      <div class="role-card" onclick="pickRole('passenger')">
+        <h4>أنا راكب</h4>
+        <p>حدد مكان البداية والوجهة واقترح السعر</p>
+      </div>
+      <div class="role-card" onclick="pickRole('driver')">
+        <h4>أنا سائق</h4>
+        <p>اختار مركبتك (عربية، توك توك، موتوسيكل، توك توك مقفل) وابدأ الشغل</p>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const session = JSON.parse(localStorage.getItem('wasalni_session') || '{}');
+
+    function showMsg(text, isErr = false) {
+      const m = document.getElementById('msg');
+      m.textContent = text;
+      m.className = 'status' + (isErr ? ' err' : '');
+      m.style.display = 'block';
+    }
+
+    function showStep(id) {
+      document.querySelectorAll('.step').forEach(s => s.classList.remove('active'));
+      document.getElementById(id).classList.add('active');
+    }
+
+    function sendOtp() {
+      const phone = document.getElementById('phoneInput').value.trim();
+      if (phone.length < 10) return showMsg('اكتب رقم هاتف صحيح', true);
+      session.phone = phone;
+      showMsg('تم إرسال رمز التحقق (استخدم 1234 للتجربة)');
+      showStep('stepOtp');
+    }
+
+    function verifyOtp() {
+      const code = document.getElementById('otpInput').value.trim();
+      if (code !== '1234') return showMsg('الرمز غير صحيح', true);
+      showMsg('تم التحقق بنجاح!');
+      showStep('stepLocation');
+    }
+
+    function googleLogin() {
+      session.authType = 'google';
+      showMsg('تم تسجيل الدخول بحساب Google (محاكاة مؤقتة لحين ربط Firebase)');
+      showStep('stepLocation');
+    }
+
+    function askLocation() {
+      if (!navigator.geolocation) return skipLocation();
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          session.lat = pos.coords.latitude;
+          session.lng = pos.coords.longitude;
+          showMsg('تم تحديد موقعك بنجاح');
+          showStep('stepRole');
+        },
+        () => {
+          showMsg('تعذّر تحديد الموقع، يمكنك المتابعة والتحديد يدوياً', true);
+          showStep('stepRole');
+        }
+      );
+    }
+
+    function skipLocation() {
+      showStep('stepRole');
+    }
+
+    function pickRole(role) {
+      const name = document.getElementById('userName').value.trim();
+      if (!name) return showMsg('من فضلك اكتب اسمك الأول', true);
+      session.name = name;
+      session.role = role;
+      localStorage.setItem('wasalni_session', JSON.stringify(session));
+      location.href = role === 'passenger' ? 'passenger.html' : 'driver.html';
+    }
+  </script>
+</body>
+</html>

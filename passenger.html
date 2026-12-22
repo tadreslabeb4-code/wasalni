@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>وصلني - الراكب</title>
+  <link rel="stylesheet" href="css/theme.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    body { display: block; padding: 14px; }
+    .wrap { max-width: 520px; margin: 0 auto; background: var(--card); border: 1px solid var(--border); border-radius: 22px; padding: 18px; }
+    #map { height: 260px; border-radius: 14px; border: 1px solid var(--border); margin-bottom: 12px; }
+    .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .offer { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px; margin-top: 10px; }
+    .badge { color: var(--accent); font-weight: 700; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="brand" style="text-align:right;font-size:24px">وصل<span>ني</span> — الراكب</div>
+    <div id="who" class="subtitle" style="text-align:right;margin-bottom:10px"></div>
+
+    <div id="map"></div>
+    <div class="status" id="pickHint">اضغط على الخريطة لتحديد <strong>البداية</strong> ثم اضغط مرة تانية لتحديد <strong>الوجهة</strong>.</div>
+
+    <div class="row2">
+      <input id="pickupText" placeholder="مكان البداية" />
+      <input id="dropText" placeholder="مكان الوجهة" />
+    </div>
+
+    <div class="row2">
+      <select id="vehicleType">
+        <option value="عربية">عربية</option>
+        <option value="توك توك">توك توك</option>
+        <option value="موتوسيكل">موتوسيكل</option>
+        <option value="توك توك مقفل">توك توك مقفل</option>
+      </select>
+      <input id="offerPrice" type="number" min="10" value="100" placeholder="سعر التوصيلة (ج.م)" />
+    </div>
+
+    <button class="btn btn-primary" onclick="publishRide()">نشر الطلب وانتظار العروض</button>
+    <button class="btn btn-secondary" onclick="cancelRide()">إلغاء الطلب</button>
+
+    <h4 style="margin:14px 0 6px">العروض المتاحة</h4>
+    <div id="offersBox"></div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="js/auth-geo.js"></script>
+  <script>
+    const s = getSession();
+    document.getElementById('who').textContent = `مرحباً ${s.name || 'راكب'} ${s.lat ? '| موقعك محدد' : ''}`;
+
+    const startLat = s.lat || 28.145;
+    const startLng = s.lng || 30.725;
+    const map = L.map('map').setView([startLat, startLng], 14);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
+
+    let pickupMarker = null, dropMarker = null, clickStage = 0;
+    let pickupCoords = null, dropCoords = null;
+
+    map.on('click', (e) => {
+      if (clickStage === 0) {
+        if (pickupMarker) map.removeLayer(pickupMarker);
+        pickupMarker = L.marker(e.latlng).addTo(map).bindPopup('البداية').openPopup();
+        pickupCoords = e.latlng;
+        pickupText.value = `${e.latlng.lat.toFixed(4)}, ${e.latlng.lng.toFixed(4)}`;
+        clickStage = 1;
+        pickHint.innerHTML = 'تم تحديد البداية — اضغط الآن لتحديد <strong>الوجهة</strong>.';
+      } else {
+        if (dropMarker) map.removeLayer(dropMarker);
+        dropMarker = L.marker(e.latlng).addTo(map).bindPopup('الوجهة').openPopup();
+        dropCoords = e.latlng;
+        dropText.value = `${e.latlng.lat.toFixed(4)}, ${e.latlng.lng.toFixed(4)}`;
+        clickStage = 0;
+        pickHint.innerHTML = 'تم تحديد البداية والوجهة. اختر السعر واضغط نشر.';
+      }
+    });
+
+    function publishRide() {
+      const ride = {
+        id: 'ride_' + Date.now(),
+        passenger: s.name || 'راكب',
+        pickup: pickupText.value.trim() || 'موقعي الحالي',
+        dropoff: dropText.value.trim() || 'وجهة غير محددة',
+        vehicle: vehicleType.value,
+        price: Number(offerPrice.value) || 100,
+        status: 'open',
+        offers: []
+      };
+      const rides = JSON.parse(localStorage.getItem('wasalni_rides') || '[]');
+      rides.unshift(ride);
+      localStorage.setItem('wasalni_rides', JSON.stringify(rides));
+      localStorage.setItem('wasalni_active_ride', ride.id);
+      renderOffers();
+      alert('تم نشر الرحلة، ستظهر للسائقين فوراً.');
+    }
+
+    function cancelRide() {
+      const activeId = localStorage.getItem('wasalni_active_ride');
+      const rides = JSON.parse(localStorage.getItem('wasalni_rides') || '[]').filter(r => r.id !== activeId);
+      localStorage.setItem('wasalni_rides', JSON.stringify(rides));
+      localStorage.removeItem('wasalni_active_ride');
+      renderOffers();
+    }
+
+    function acceptOffer(rideId, offerIdx) {
+      const rides = JSON.parse(localStorage.getItem('wasalni_rides') || '[]');
+      const r = rides.find(x => x.id === rideId);
+      if (!r || !r.offers[offerIdx]) return;
+      r.status = 'accepted';
+      r.acceptedDriver = r.offers[offerIdx];
+      r.price = Number(r.acceptedDriver.price) || r.price;
+      localStorage.setItem('wasalni_rides', JSON.stringify(rides));
+      renderOffers();
+      alert(`تم قبول عرض ${r.acceptedDriver.driverName} بسعر ${r.price} ج.م`);
+    }
+
+    function confirmArrivalAndPay(rideId) {
+      const payRef = prompt('أدخل رقم إيصال/تأكيد الدفع بعد الوصول (أو اكتب "نقدي/محفظة"):');
+      if (!payRef) return;
+
+      const rides = JSON.parse(localStorage.getItem('wasalni_rides') || '[]');
+      const r = rides.find(x => x.id === rideId);
+      if (!r) return;
+
+      r.status = 'paid_pending_payment';
+      r.paymentRef = payRef.trim();
+      r.paidAt = Date.now();
+      localStorage.setItem('wasalni_rides', JSON.stringify(rides));
+      renderOffers();
+      alert('تم تأكيد الوصول والدفع. الآن يمكن للسائق طلب تحويل نصيبه.');
+    }
+
+    function renderOffers() {
+      const activeId = localStorage.getItem('wasalni_active_ride');
+      const rides = JSON.parse(localStorage.getItem('wasalni_rides') || '[]');
+      const r = rides.find(x => x.id === activeId);
+      const box = document.getElementById('offersBox');
+
+      if (!r) return (box.innerHTML = '<div class="offer">لا يوجد طلب نشط حالياً.</div>');
+
+      if (r.status === 'accepted') {
+        return (box.innerHTML = `
+          <div class="offer">
+            <div><span class="badge">تم القبول:</span> ${r.acceptedDriver.driverName} (${r.acceptedDriver.vehicle}) — ${r.price} ج.م</div>
+            <div style="color:var(--muted);font-size:13px;margin-top:4px">الرحلة جارية.. بعد الوصول اضغط تأكيد الدفع.</div>
+            <button class="btn btn-primary" style="margin-top:8px;margin-bottom:0" onclick="confirmArrivalAndPay('${r.id}')">تم الوصول والدفع</button>
+          </div>
+        `);
+      }
+
+      if (r.status === 'paid_pending_payment' || r.status === 'completed') {
+        return (box.innerHTML = `<div class="offer"><span class="badge">تم الدفع:</span> الإجمالي ${r.price} ج.م — شكراً لاستخدامك وصلني.</div>`);
+      }
+
+      if (!r.offers.length) return (box.innerHTML = '<div class="offer">في انتظار عروض السائقين...</div>');
+
+      box.innerHTML = r.offers.map((o, i) => `
+        <div class="offer">
+          <div><strong>${o.driverName}</strong> — ${o.vehicle} <span class="badge">(${o.price} ج.م)</span></div>
+          <button class="btn btn-primary" style="margin-top:8px;margin-bottom:0" onclick="acceptOffer('${r.id}', ${i})">قبول العرض</button>
+        </div>
+      `).join('');
+    }
+
+    window.addEventListener('storage', renderOffers);
+    renderOffers();
+  </script>
+</body>
+</html>

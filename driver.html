@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>وصلني - السائق</title>
+  <link rel="stylesheet" href="css/theme.css" />
+  <style>
+    body { display: block; padding: 14px; }
+    .wrap { max-width: 560px; margin: 0 auto; background: var(--card); border: 1px solid var(--border); border-radius: 22px; padding: 18px; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 14px; margin-top: 12px; }
+    .pill { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 12px; background: rgba(16,185,129,.15); color: var(--accent); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="brand" style="text-align:right;font-size:24px">وصل<span>ني</span> — السائق</div>
+    <div id="driverMeta" class="subtitle" style="text-align:right;margin-bottom:10px"></div>
+
+    <div class="card">
+      <h4 style="margin:0 0 10px">بيانات المركبة والتحقق (البطاقة + السيلفي)</h4>
+      <label>نوع المركبة</label>
+      <select id="vehicleSelect">
+        <option value="عربية">عربية</option>
+        <option value="توك توك">توك توك</option>
+        <option value="موتوسيكل">موتوسيكل</option>
+        <option value="توك توك مقفل">توك توك مقفل</option>
+      </select>
+      <label>صورة البطاقة</label>
+      <input id="idCardFile" type="file" accept="image/*" />
+      <label>صورة سيلفي للسائق</label>
+      <input id="selfieFile" type="file" accept="image/*" />
+      <button class="btn btn-primary" onclick="saveVerification()">حفظ وإرسال للتحقق</button>
+      <div id="verifyStatus" class="status" style="display:none"></div>
+    </div>
+
+    <h4 style="margin:16px 0 6px">الرحلات المتاحة</h4>
+    <div id="ridesBox"></div>
+  </div>
+
+  <script src="js/auth-geo.js"></script>
+  <script>
+    const PLATFORM_FEE_RATE = 0.30; // حصة داخلية للبرنامج غير معروضة للراكب
+    const s = getSession();
+
+    function settleRideAmounts(ride) {
+      const gross = Number(ride.price) || 0;
+      const platformFee = Math.round(gross * PLATFORM_FEE_RATE);
+      const driverNet = gross - platformFee;
+      ride.grossAmount = gross;
+      ride.platformFee = platformFee;
+      ride.driverNet = driverNet;
+      return ride;
+    }
+
+    function saveVerification() {
+      const vehicle = vehicleSelect.value;
+      const hasCard = idCardFile.files.length > 0;
+      const hasSelfie = selfieFile.files.length > 0;
+      if (!hasCard || !hasSelfie) {
+        verifyStatus.textContent = 'لازم ترفع صورة البطاقة وصورة السيلفي معاً.';
+        verifyStatus.className = 'status err';
+        verifyStatus.style.display = 'block';
+        return;
+      }
+      saveSession({ vehicle, verificationStatus: 'pending_review' });
+      renderMeta();
+      verifyStatus.textContent = 'تم حفظ بيانات التحقق (قيد المراجعة) ويمكنك تقديم عروض تجريبية.';
+      verifyStatus.className = 'status';
+      verifyStatus.style.display = 'block';
+    }
+
+    function sendOffer(rideId, basePrice) {
+      const cur = getSession();
+      const customPrice = Number(prompt('اقترح سعرك (ج.م):', basePrice)) || basePrice;
+      const rides = JSON.parse(localStorage.getItem('wasalni_rides') || '[]');
+      const r = rides.find(x => x.id === rideId);
+      if (!r) return;
+      r.offers.push({
+        driverName: cur.name || 'سائق',
+        vehicle: cur.vehicle || vehicleSelect.value,
+        price: customPrice
+      });
+      localStorage.setItem('wasalni_rides', JSON.stringify(rides));
+      alert('تم إرسال عرضك للراكب.');
+    }
+
+    function finishAndRequestWallet(rideId, price) {
+      const rides = JSON.parse(localStorage.getItem('wasalni_rides') || '[]');
+      const r = rides.find(x => x.id === rideId);
+      if (!r) return;
+
+      if (r.status !== 'paid_pending_payment') {
+        return alert('لا يمكن طلب التحويل قبل أن يضغط الراكب على "تم الوصول والدفع".');
+      }
+
+      const wallet = prompt('أدخل رقم محفظتك لاستلام صافي الرحلة:');
+      if (!wallet) return;
+
+      r.price = Number(price) || r.price;
+      settleRideAmounts(r);
+      r.status = 'completed';
+      r.payoutWallet = wallet.trim();
+      localStorage.setItem('wasalni_rides', JSON.stringify(rides));
+      renderRides();
+      alert(`تم تسجيل طلب التحويل. المستحق على محفظة ${wallet.trim()}: ${r.driverNet} ج.م`);
+    }
+
+    function renderMeta() {
+      const cur = getSession();
+      driverMeta.innerHTML = `${cur.name || 'سائق'} — المركبة: <strong>${cur.vehicle || vehicleSelect.value}</strong> <span class="pill">${cur.verificationStatus || 'غير متحقق'}</span>`;
+    }
+
+    function renderRides() {
+      const rides = JSON.parse(localStorage.getItem('wasalni_rides') || '[]');
+      const box = document.getElementById('ridesBox');
+      if (!rides.length) return (box.innerHTML = '<div class="card">لا توجد رحلات مفتوحة حالياً.</div>');
+
+      box.innerHTML = rides.map(r => {
+        const net = Math.round((Number(r.price) || 0) * (1 - PLATFORM_FEE_RATE));
+        const actionHtml = r.status === 'paid_pending_payment'
+          ? `<button class="btn btn-secondary" style="width:auto;margin:0" onclick="finishAndRequestWallet('${r.id}', ${r.price})">طلب تحويل المحفظة</button>`
+          : `<span style="color:var(--muted);font-size:12px">الحالة: ${r.status}</span>`;
+
+        return `
+          <div class="card">
+            <div><strong>${r.passenger}</strong> — ${r.vehicle} | الإجمالي: <strong>${r.price} ج.م</strong></div>
+            <div style="color:var(--muted);font-size:13px;margin:4px 0">من: ${r.pickup} ← إلى: ${r.dropoff} | صافي السائق: ${net} ج.م</div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+              <button class="btn btn-primary" style="width:auto;margin:0" onclick="sendOffer('${r.id}', ${r.price})">تقديم عرض</button>
+              ${actionHtml}
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    window.addEventListener('storage', renderRides);
+    renderMeta();
+    renderRides();
+  </script>
+</body>
+</html>
